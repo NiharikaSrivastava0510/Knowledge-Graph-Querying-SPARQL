@@ -1,0 +1,71 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count cities with >1M population in countries founded after 1950
+
+# Key entities/properties:
+# - city = Q515
+# - instance of = P31
+# - population = P1082
+# - country = P17
+# - inception = P571
+# - xsd:dateTime literal for date comparison
+
+# Approach:
+#   1. Find every city (P31 = Q515)
+#   2. Get its population (P1082) and keep only those > 1,000,000
+#   3. Get the country it's in (P17)
+#   4. Get that country's inception date (P571)
+#   5. Keep only countries with inception > 1 Jan 1950
+#   6. Count distinct cities that pass both filters
+
+# Used two-entity join for filtering across two connected entities
+#  ?city is filtered by population, ?country is filtered by inception date.
+#  ?country is a new variable bound by wdt:P17, then re-used as the subject
+#  of its own wdt:P571 triple - that's the two-entity join.
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' shortcut namespace for direct Wikidata properties, simple triples, no qualifiers.
+
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+# xsd: XML Schema namespace, needed so I can write a typed dateTime literal in the date FILTER 
+#  Without xsd: the comparison would be string-based and unreliable.
+
+SELECT (COUNT(DISTINCT ?city) AS ?count)
+#  ?count holds the final number of qualifying cities. DISTINCT prevents double-counting any city that has multiple population statements (e.g. census values for different years), which would otherwise produce duplicate rows.
+
+WHERE {  # this block defines the conditions a city must satisfy across two connected entities.
+  ?city wdt:P31 wd:Q515 .
+  # P31 = instance of, Q515 = city. Restricts to cities only.
+  #  Note: Wikidata distinguishes city, town, village, etc. - this is just cities.
+
+  ?city wdt:P1082 ?population .
+  # P1082 = population. ?population is a numeric literal.
+
+  FILTER (?population > 1000000)
+  # Strictly greater than 1M. Cities with exactly 1M would be excluded.
+
+  ?city wdt:P17 ?country .
+  # P17 = country. ?country is a NEW entity variable, bound to the sovereign
+  #  state the city is located in, then re-used to apply a separate filter on the country itself, which is exactly the "two connected entities" pattern the hint describes. 
+
+  ?country wdt:P571 ?inception .
+  # P571 = inception. The date this country was founded/established.
+  #  This is a separate filter on the country entity, not on the city.
+
+  FILTER (?inception > "1950-01-01T00:00:00Z"^^xsd:dateTime)
+  # Restricts to countries founded strictly after 1 Jan 1950. 
+  #  The ^^xsd:dateTime makes this a typed date comparison,
+  #  not a string comparison (string comparison would be unreliable for dates).
+
+}
+
+# Assumptions / Limitations:
+#  1. P571 inception for countries is ambiguous - modern states often have multiple
+#     founding events (independence, constitution adoption, UN admission).
+#     Wikidata editors may record any of these, so the filter is sensitive to that choice.
+#  2. P1082 population values are typically the latest census; cities that crossed
+#     1M only briefly may not be reflected if their current value is below threshold.
+#  3. The result depends on Wikidata's current data snapshot. The count of 64 will
+#     shift as editors add new cities or revise inception dates.
+

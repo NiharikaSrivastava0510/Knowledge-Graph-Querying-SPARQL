@@ -1,0 +1,62 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count people who held Head of Government (or subclass) AND hold a PhD (or subclass of PhD)
+# Key entities/properties:
+# - human = Q5, instance of = P31
+# - position held = P39
+# - head of government = Q2285706
+# - academic degree = P512
+# - Doctor of Philosophy (PhD) = Q752297
+# - subclass of = P279
+
+# Approach:
+#  1. Firstly retrieve humans (P31 = Q5)
+#  2. Who held a position that is a subclass of HoG (P39/P279*)
+#  3. Who hold a degree that is a subclass of PhD (P279* on degrees)
+#  4. Lastly, count distinct such people.
+
+# While debugging, I found a performance issue:
+#  double-P279* times out on Wikidata's 60s limit, we tried multiple queries structure & strategies
+#  - Strategy 1 (reorder triples): timeout
+#  - Strategy 2 (pre-materialise PhD subclass set in inner SELECT, then join): WORKS, returns 97
+#  - Strategy 3 (pre-materialise both): timeout
+#  - Strategy 4 (optimizer hint disabled): timeout
+#  Strategy 2 works because the inner SELECT materialises a small set (~60-80 PhD 
+#  subclasses) once, then the outer query does cheap equality joins instead of 
+#  recursive traversal.
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' direct property namespace. Gives you the simple value of a statement without any extra metadata.
+
+SELECT (COUNT(DISTINCT ?person) AS ?count)
+# ?count holds the number of humans who are Heads of Government with PhDs (using subclass path on degrees).
+# DISTINCT prevents double-counting of records.
+WHERE {
+  # Inner subquery: pre-compute all PhD subclasses
+  {
+    SELECT DISTINCT ?degree WHERE {
+      ?degree wdt:P279* wd:Q752297 .
+    }
+    # this builds the list of all entities that are
+    #  Q752297 itself OR any subclass of it (like PhD in Physics).
+    #  Done in an inner SELECT so it's materialised once 
+    #  instead of re-walked for every ?person.
+  }
+  ?person wdt:P512 ?degree ;
+          # Person's recorded degree must be in the set above
+          wdt:P39/wdt:P279* wd:Q2285706 ;
+          # Person held a position that is Head of Government 
+          #  or a subclass of it (e.g. Prime Minister of India)
+          wdt:P31 wd:Q5 .
+          # P31 = instance of, Q5 = human. Restricts to humans.
+}
+
+# Assumptions / Limitations:
+#  1. Performance: running P279 on both the role and degree sides simultaneously times out on 
+# Wikidata's 60s limit. I restructured the query to pre-materialise PhD subclasses in an inner SELECT,  
+# which lets the engine do cheap joins instead of recursive traversal on both sides.
+#  2. Relies on Wikidata's P279 hierarchy being well-maintained for both 
+#     "head of government" role variants and PhD variants.
+#  3. Someone with a PhD recorded only as free text (not linked via P512)
+#     would not be counted.
+

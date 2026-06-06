@@ -1,0 +1,28 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to correctly count Turing's academic grand-students using inverse property paths.
+# Key entities/properties:
+# Alan Turing = Q7251. (Found this on https://www.wikidata.org/wiki/Q7251)
+# doctoral advisor = P184 The triple ?student wdt:P184 ?advisor means 'the doctoral advisor of ?student is ?advisor' (subject = student, object = advisor).
+# Approach:
+# The ^ operator reverses the direction of a property. wdt:P184 means 'has doctoral advisor' (student → advisor). ^wdt:P184 means 'was doctoral advisor of' (advisor → student). So starting from Turing and following ^wdt:P184 gives us his students.
+# One line will do the work of two triples. I applied it twice in a row from Turing gives: Turing -> his students -> their students 
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for true direct properties (P-IDs): 'wdt:' direct property namespace. Short form of a statement's simple value (without rank, qualifiers, or references)
+
+SELECT (COUNT(DISTINCT ?student) AS ?count)
+# The outer SELECT returns the total count as ?count. DISTINCT ensures a student who was co-advised by two of Turing's students is counted only once.
+
+WHERE { # this block defines the two-hop advisor chain to traverse. 
+  wd:Q7251 ^wdt:P184/^wdt:P184 ?student .  # wd:Q7251 is the Wikidata entity for Alan Turing
+  # wdt:P184 = "doctoral advisor" property; its inverse ^wdt:P184 means "was doctoral advisor of".
+  # The "/" chains two steps in sequence. So this single line traverses:
+  # Turing -> his direct students (via ^P184) -> their students (via ^P184 again).
+  # ?student binds to those second-level students (Turing's academic grand-children).
+}
+# Assumption made / Limitation:
+# P184 data in Wikidata is incomplete. Not all academics record their advisor's details.
+#  Hence, 27 is a lower bound result, not the true count.
+

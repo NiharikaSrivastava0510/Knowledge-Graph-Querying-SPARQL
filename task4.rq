@@ -1,0 +1,66 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count the number of humans who have won the Nobel Prize in Physics and then group them by their gender (male vs female).
+
+# Key entities/properties:
+#  - human = Q5
+#  - award received = P166
+#  - Nobel Prize in Physics = Q38104
+#  - sex or gender = P21
+#  - male = Q6581097, female = Q6581072 
+
+# Approach:
+#  1. Firstly, tried to find humans who received the Nobel Prize in Physics
+#  2. Then I fetched their gender using P21
+#  3. As the task requirement asks to restrict to the male/female ONLY, I used the FILTER IN for M/F counts
+#     So the result set guarantees exactly 2 rows for comparison, even if Wikidata adds a
+#     non-binary gender category in the future
+#  4. Lastly, used Group by gender label so COUNT splits totals per gender
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+#  wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' the 'direct' property prefix. Short form of a fact, without rank/qualifier/reference information.
+
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# rdfs is the RDF Schema vocabulary. It is used here so I can pull human-readable
+# labels for gender entities, e.g. 'male' instead of Q6581097 and 'female' instead of Q6581072"
+
+SELECT ?genderLabel (COUNT(DISTINCT ?person) AS ?winners)
+# The select statement returns two-column output
+# ?genderLabel is the human-readable gender name (e.g. "male", "female"); ?winners is the count of Physics Nobel recipients of that gender
+#  DISTINCT prevents double-counting in case of shared or joint Nobel records.
+
+WHERE { # this block defines the conditions a recipient must satisfy.
+  ?person wdt:P31 wd:Q5 .
+  # P31 = instance of, Q5 = human, Restricts to humans only.
+
+  ?person wdt:P166 wd:Q38104 .
+  # P166 = award received, Q38104 = Nobel Prize in Physics
+  #  Here I used the direct entity, NOT the P31/P279* because Nobel recipients are linked directly to the parent prize Q38104, and not to the specific subcategories. Usually, different awards are modelled differently in Wikidata.
+
+  ?person wdt:P21 ?gender .
+  # P21 = sex or gender. Binds ?gender to the recipient's recorded gender Q-ID.
+
+  FILTER (?gender IN (wd:Q6581097, wd:Q6581072))
+  
+  #  As the task requirement stated that I need to find male versus female, specifically, I am  using FILTER ?gender  IN to restrict to male (Q6581097) or female (Q6581072) 
+  # This returns only 2 rows in the output, even if Wikidata later records non-binary recipients. Documents the design choice.
+
+  ?gender rdfs:label ?genderLabel .
+  FILTER(LANG(?genderLabel) = "en")
+  # Fetches the English label of the gender entity for human-readable output
+  #  Without this, I can see Q6581097 / Q6581072 in the result table instead of "male" / "female".
+}
+
+GROUP BY ?genderLabel
+# Group by gender label, so COUNT aggregates winners based on the gender.
+#  Without GROUP BY, COUNT would return only one combined total across both genders.
+
+ORDER BY DESC(?winners)
+# Lastly, I am applying sorting to sort the results from highest to lowest.
+
+# Assumptions / Limitations:
+#  1. Filter excludes any non-binary or intersex recipients by design, as the task explicitly asks for Male versus Female counts.
+#  2. I assumed every Physics recipient has a P21 statement. Anyone missing it is silently dropped.
+#  3. The result reflects Wikidata's current data as of April 2026. The count for the female recipient
+#     is quite small, i.e., 5, any new winner or data correction would shift the percentages in future.

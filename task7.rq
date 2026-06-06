@@ -1,0 +1,72 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count musical groups with more than 2 members who died before 2000
+
+# Key entities/properties:
+# - musical group = Q215380
+# - instance of = P31
+# - has part(s) = P527  [used on a group to list its members]
+# - date of death = P570
+
+# Approach:
+#   1. Find musical groups and their members via P527
+#   2. Get each member's death date via P570
+#   3. Filter to members who died before year 2000 (typed xsd:dateTime literal)
+#   4. Inner subquery: count DISTINCT such members per band
+#   5. HAVING keeps only bands with more than 2 such members
+#   6. Outer query counts how many bands passed
+# Note: the nested structure is needed because SPARQL can't do two 
+# levels of aggregation in one flat SELECT (same reason as Tasks 1 and 5).
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' the direct-property shortcut. Gives the simplest triple form of a Wikidata fact.
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+# xsd: XML Schema namespace, needed so I can write a typed dateTime literal in the  date FILTER 
+#  Without xsd: the comparison would be string-based and unreliable.
+
+SELECT (COUNT(?band) AS ?total)
+# ?total holds the final number of bands that lost more than 2 members before the year 2000. The outer COUNT counts the bands returned by the inner subquery.
+
+WHERE { # this block contains a sub-query that first computes a "deceased members before 2000" count per band, then filters them.
+
+  {
+    SELECT ?band (COUNT(DISTINCT ?member) AS ?deadCount)
+    # inner sub-query- ?band is a variable for a musical group; ?deadCount aggregates the number of distinct members of that band who died before 2000. DISTINCT is used here, so a member with multiple membership statements isn't counted twice.
+
+    WHERE {
+      ?band wdt:P31/wdt:P279* wd:Q215380 .
+     # I used P31/P279* (subclass traversal) rather than direct P31 because 
+    # Wikidata types most bands as subclasses of musical group (e.g. rock 
+    # band Q5741069, vocal group Q558800, boy band Q216337). A bare P31 
+    # match against Q215380 misses the bulk of well-known bands.
+
+      ?band wdt:P527 ?member .
+      # P527 = has part(s). On a musical group this links to its individual
+      #  members. There's also P463 "member of" from the person side.
+      # Either works, but I used P527 because it reads naturally, "band has members".
+
+      ?member wdt:P570 ?deathDate .
+      # P570 = date of death. Living members have no P570 statement and are
+      # silently excluded by this triple, which is what we want.
+
+      FILTER (?deathDate < "2000-01-01T00:00:00Z"^^xsd:dateTime)
+      # Restricts to members who died strictly before 1 Jan 2000.
+      #  The ^^xsd:dateTime makes this a typed date comparison,
+      #  not a string comparison (string comparison would be unreliable for dates).
+    }
+    GROUP BY ?band
+    # collapses member rows so each band is one row with an aggregated count
+
+    HAVING (?deadCount > 2)
+    #  Used Having to keep only bands with strictly more than 2 such members.
+    #  "More than 2" means 3 or more, not ≥ 2.
+  }
+}
+
+# Assumptions / Limitations:
+#  1. Relies on P527 being populated consistently for band members.
+#     Bands with incomplete membership records may be under-counted.
+#  2. Assumes P570 death dates are recorded with valid date literals.
+#  3. The filter excludes bands whose members died exactly ON 1 Jan 2000
+#     (because < not ≤). This matches "before 2000" but it's a real edge case worth noting.

@@ -1,0 +1,49 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count films whose original audio is in more than 3 distinct languages.
+
+# Key entities/properties:
+# - film = Q11424, instance of = P31, original language of film or TV show = P364
+
+# Approach:
+#  1. First step is to find every film and its original languages using P364
+#  2. Then count the distinct languages per film in an inner subquery
+#  3. Used HAVING  to keep only films with more than 3 distinct languages
+#  4. Lastly, the Outer query counts how many such films remained
+# I used a nested select subquery for two levels of aggregation
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' direct property namespace, i.e. the plain value side of a Wikidata statement.
+
+SELECT (COUNT(?film) AS ?total)
+# This Outer SELECT returns the final count as ?total, which is the number of films that passed the inner filter.
+# ?total holds the number of films with more than 3 distinct original languages.
+WHERE {
+  {
+    SELECT ?film (COUNT(DISTINCT ?lang) AS ?numLangs)
+    # inner sub-query count distinct original languages per film
+# ?numLangs aggregates the number of distinct original languages.  
+    #  DISTINCT because some films have duplicate P364 statements, I checked it while testing
+
+    WHERE {
+      ?film wdt:P31 wd:Q11424 .
+      # here wdt:P31 = "instance of"; wd:Q11424 is the entity for "film". Restricts to films only.
+
+      ?film wdt:P364 ?lang .
+      # wdt:P364 is the property for "original language of film or TV show", specifically the original audio track, not dubbed versions.
+    }
+    GROUP BY ?film
+    # collapses rows so each film appears once with its language count
+
+    HAVING (?numLangs > 3)
+    # keep only films with strictly more than 3 languages.
+    #  More than 3 means strictly greater than 3, so films with exactly 3 languages are excluded (threshold is   4+).
+  }
+}
+
+# Assumptions / Limitations:
+# P364 is populated consistently for multilingual films and reflects original audio languages rather than any other kind of language association.
+# The count of 691 reflects Wikidata's current data snapshot (April 2026); new film entries or cleanups may shift it.
+# P364 is used for films AND TV shows. The film-only restriction via Q11424 might miss some multi-language mini-series that are classed differently.
+# Some very multilingual documentaries or anthology films may have P364 values that inflate the count artificially.

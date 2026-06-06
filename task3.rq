@@ -1,0 +1,44 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count number of humans who have won an Academy Award (Oscar) but never won a Golden Globe Award.
+
+# Key entities/properties:
+# - human = Q5, instance of = P31, award received = P166, subclass of = P279,Academy Awards (Oscar) = Q19020 & Golden Globe Awards = Q1011547
+
+# Approach followed -
+# I observed that people don't win only "the generic Academy Award", they also win specific categories such as Best Director, Best Actress, etc.
+#   - Every category is an instance P31 of the parent award and not a subclass, so to match any Oscar category, I used P166 ?award . ?award P31/P279* wd:Q19020
+#   - Firstly, I tried P166/P279* directly on the person, which misses nearly everything. I tested this against the un-MINUS'd version which returned ~2800 Oscar winners; the final 2712 is after Globe winners are removed.
+# why MINUS:
+#   - MINUS is SPARQL's "set subtraction"; it is used to remove any ?person binding that also matches the Globe pattern
+#   - I could have used FILTER NOT EXISTS; both work here, but I chose MINUS over FILTER NOT EXISTS because it reads more naturally as set subtraction; "Oscar winners minus Globe winners" is literally what the code says.
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+#  Wikidata prefixes for direct properties (P-IDs): 'wdt:' direct property namespace. Short form of a statement's simple value (without rank, qualifiers, or references)
+
+SELECT (COUNT(DISTINCT ?person) AS ?count)
+# The outer SELECT returns the ?count, which holds the final number of people who won an Oscar but never a Golden Globe. 
+# Here, we used DISTINCT to avoid the double-counting of any person who won multiple Oscars.
+
+WHERE { # This block defines the conditions a person must meet to be counted.
+  ?person wdt:P31 wd:Q5 .
+  # Here property P31 = instance of, Q5 = human, it is used to restrict to humans so we don't count films, organisations, etc., that can also appear as P166 recipients.
+  ?person wdt:P166 ?oscar .
+  # P166 = award received. ?oscar is the SPECIFIC Oscar category the person won.
+
+  ?oscar wdt:P31/wdt:P279* wd:Q19020 .
+  # Here the category ?oscar is an instance = P31 of  Academy Awards = Q19020, or an instance of a subclass (P279*) of it.It captures all the actual Oscar categories available
+  # applied MINUS operation to EXCLUDE anyone who ALSO won a Golden Globe category
+  MINUS {
+    ?person wdt:P166 ?globe .
+    ?globe wdt:P31/wdt:P279* wd:Q1011547 .
+    # Used the same traversal pattern, but for Golden Globe Awards (Q1011547).
+    #  MINUS removes every ?person binding that matches this whole block.
+  }
+}
+
+# Assumptions made / Limitations:
+#   - I assumed that Wikidata's P166 recipients are tagged with specific categories and not just with the generic parent award, for this query to work
+#   - I realised that some lifetime-achievement or honorary Oscar awards might not be linked using the same category process.
+#   - The result count is Wikidata's current state; it will change as editors add new winners or fix the award linkage issue

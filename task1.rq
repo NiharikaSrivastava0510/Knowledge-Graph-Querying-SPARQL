@@ -1,0 +1,33 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to find the "lonely" countries; we need to look for sovereign states that have exactly only one neighbour. 
+
+PREFIX wd: <http://www.wikidata.org/entity/>  # Wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>   # Wikidata prefixes for true direct properties (P-IDs): 'wdt:' it is a shortcut for direct property statements without the extra qualifier or reference detail.
+
+SELECT (COUNT(?country) AS ?lonelyCount) # Outer query: count the rows the inner query produced. Each inner query row is one lonely country. ?lonelyCount (aggregates value)  holds the final number of lonely countries
+ # COUNT(?country) matches the rows present in the inner select filter query.
+
+WHERE { # This block defines the conditions a country must meet to be counted.
+  {
+    # inner select sub-query to get all sovereign states (?country), their border-sharing neighbours (?neighbour) # ?numNeighbours is an aggregate having the number of border-neighbours of that country
+    SELECT ?country (COUNT(?neighbour) AS ?numNeighbours) 
+
+    # Inner query: for each country, count its neighbours. 
+    # I need to count two different things at two different levels. SPARQL can't do two levels of aggregation in one single SELECT, so I had to create an inner sub-select query.
+    # Level 1 (inner): First, count neighbours per country (inner)
+    # Level 2 (outer): counted the countries that passed the HAVING filter (outer)
+
+    WHERE {
+      ?country wdt:P31 wd:Q3624078 .    # wdt:P31 is the Wikidata property for "instance of". wd:Q3624078 is the   Wikidata entity for "sovereign state". This triple says, 'Find entities that are an instance of a sovereign state.'
+      ?country wdt:P47 ?neighbour .    # wdt:P47 is the Wikidata property for "shares border with". ?neighbour is a variable for any entity that a ?country shares a border with. For each sovereign state, this lists every country it borders.
+    }
+    # GROUP BY country so each row represents one country with its neighbour count
+    GROUP BY ?country # collapses neighbour rows so each ?country appears once, which is required before   COUNT can count its neighbours.
+    HAVING (?numNeighbours = 1)     # to keep only countries whose neighbour count is exactly 1, i.e., the "lonely" ones. 
+   # I used HAVING instead of FILTER because the condition applies to an aggregated value.
+  }
+}
+
+# Assumption Made / Limitation: I assumed the following points while writing this query
+# 1. P47 means 'shares border with' and doesn't separate land borders from maritime or disputed ones. So the count of 19 is slightly wider than 'land only' would be. I used P47 anyway because Wikidata doesn't have a land-border-specific property, and filtering via P47's statement qualifiers is unreliable; many entries don't set those qualifiers at all.
+# 2. wd:Q3624078: It's a "sovereign state". After looking into Wikidata, I found that it has several "country-like" classes (country, sovereign state, member state of the UN, etc.), and Q3624078 specifically means the UN-recognised self-governing kind.

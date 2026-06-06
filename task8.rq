@@ -1,0 +1,68 @@
+# Goal: This SPARQL code queries a knowledge graph (like Wikidata) to count chemical compounds with oxygen but no carbon.
+
+# Modelling decision -
+# The brief says "chemical compound" -> semantically Q11173.
+# But, I ran a diagnostic against Wikidata and found that
+#  Q11173 has only 2 items with any P527 statement
+#  Q113145171 ("type of a chemical entity") has ~3200 items with P527
+
+# Wikidata's chemistry data, mostly imported from PubChem, types 
+# compounds under Q113145171 rather than Q11173. The "obvious" class 
+# choice would return ~2 — empirically wrong for the task's intent.
+
+# I therefore use Q113145171 as the practical realisation of 
+# "chemical compound" in this dataset. This is documented as a 
+# data-driven modelling choice, not a workaround.
+
+# Key entities/properties:
+# - type of a chemical entity = Q113145171, has part(s) = P527
+# - oxygen = Q629,carbon = Q623,instance of = P31
+
+# Approach:
+#   1. Find entities that are "type of chemical entity" (Q113145171) - see note below
+#      on why not Q11173 "chemical compound"
+#   2. Keep those with oxygen as a part (P527 = Q629)
+#   3. MINUS to subtract anyone who also has carbon (P527 = Q623) - 
+#      the hint called out "set difference logic" which is what MINUS does
+
+# While debugging, I tried a different entity choice:
+#  The "obvious" class is Q11173 "chemical compound", but I ran diagnostics
+#  and found that only 2 items typed as Q11173 have any P527 statement at all.
+#  Wikidata's chemistry data (mostly imported from PubChem) types compounds 
+#  as Q113145171 "type of a chemical entity", which has ~3200 items with 
+#  proper P527 data. I used Q113145171 so the query returns meaningful results.
+
+PREFIX wd: <http://www.wikidata.org/entity/>
+# wikidata prefixes for entities (Q-IDs) so that we can write 'wd: Q-numbers' instead of the full URL.
+
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+# Wikidata prefixes for direct properties (P-IDs): 'wdt:' abbreviation for wikidata direct properties. Simple statement-value form.
+
+SELECT (COUNT(DISTINCT ?compound) AS ?count)
+# ?count holds the final number of compounds containing oxygen but not carbon. DISTINCT prevents double-counting any compound that appears more than once due to multiple has-part statements.
+
+WHERE {  # this block defines the conditions a compound must satisfy 
+  ?compound wdt:P31 wd:Q113145171 .
+  # P31 = instance of, Q113145171 = type of a chemical entity
+
+  ?compound wdt:P527 wd:Q629 .
+  # P527 = has part(s), Q629 = oxygen. Keeps only compounds that have
+  #  oxygen listed as a component.
+  MINUS {
+    ?compound wdt:P527 wd:Q623 .
+    # Q623 = carbon. MINUS removes any ?compound that also has carbon
+    #  as a part - the set difference operation the hint pointed to.
+  }
+}
+
+
+# Assumptions / Limitations:
+# the debugging trade-offs:
+#  1. Used Q113145171 instead of the more intuitive Q11173 because P527 data
+#     is only populated for the former. Documented in the note above.
+#  2. Compounds whose composition is recorded only via molecular formula (P2067)
+#     or SMILES (P233) and not via explicit P527 statements are not counted.
+#     This is how most PubChem-derived entries are structured.
+#  3. The result depends on Wikidata editors' choices about which entities 
+#     to classify as Q113145171, so it will shift as data is curated.
+
